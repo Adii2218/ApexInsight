@@ -1,30 +1,12 @@
 "use strict";
 
-const el = (tag, text = "", className = "") => {
-  const item = document.createElement(tag);
-  if (text !== "") item.textContent = String(text);
-  if (className) item.className = className;
-  return item;
-};
+import { api } from "./api.js";
+import { state } from "./state.js";
+import { el, byId, notify } from "./ui.js";
+import { validatePasswordChange } from "./validation.js";
 
-const state = { user: null, page: "overview", employees: [], reviews: [], goals: [], selectedReview: 0, selectedGoal: 0, selectedEmployee: 0, reviewFilter: "0" };
-const byId = id => document.getElementById(id);
 const view = byId("view");
-const appMessage = byId("app-message");
 const STATUS_OPTIONS = ["Not started", "In progress", "At risk", "Completed"];
-
-async function api(path, options = {}) {
-  const headers = { "X-ApexInsight-Request": "1", ...(options.body ? { "Content-Type": "application/json" } : {}), ...(options.headers || {}) };
-  const response = await fetch(path, { credentials: "same-origin", ...options, headers });
-  const result = response.status === 204 ? null : await response.json().catch(() => null);
-  if (!response.ok) throw new Error(result?.error || `Request failed (${response.status}).`);
-  return result;
-}
-
-function notify(message = "", error = false) {
-  appMessage.textContent = message;
-  appMessage.style.color = error ? "#a13e47" : "";
-}
 
 function showLogin() {
   byId("app").hidden = true;
@@ -558,24 +540,18 @@ byId("login-form").addEventListener("submit", async event => {
   const status = byId("login-message");
   status.textContent = "Signing in…";
   try {
-    state.user = await api("/api/login", { method: "POST",
+    const loginResult = await api("/api/login", { method: "POST",
       body: JSON.stringify({ username: byId("login-username").value, password: byId("login-password").value }) });
+    state.csrfToken = loginResult.csrfToken;
+    state.user = loginResult;
     byId("login-password").value = "";
     showApp();
   } catch (error) { status.textContent = error.message; }
 });
 
-document.querySelectorAll(".account-choice").forEach(choice => {
-  choice.addEventListener("click", () => {
-    byId("login-username").value = choice.dataset.user;
-    byId("login-password").value = choice.dataset.pass;
-    byId("login-form").requestSubmit();
-  });
-});
-
 byId("logout").addEventListener("click", async () => {
   try { await api("/api/logout", { method: "POST", body: "{}" }); }
-  finally { state.user = null; showLogin(); }
+  finally { state.user = null; state.csrfToken = null; showLogin(); }
 });
 
 byId("refresh").addEventListener("click", () => openPage(state.page));
@@ -585,7 +561,9 @@ byId("password-form").addEventListener("submit", async event => {
   event.preventDefault();
   const currentPassword = byId("current-password").value;
   const newPassword = byId("new-password").value;
-  if (newPassword !== byId("confirm-password").value) { alert("The new passwords do not match."); return; }
+  const validationError = validatePasswordChange(
+    currentPassword, newPassword, byId("confirm-password").value);
+  if (validationError) { alert(validationError); return; }
   try {
     await api("/api/password", { method: "POST", body: JSON.stringify({ currentPassword, newPassword }) });
     byId("password-dialog").close();
@@ -595,3 +573,27 @@ byId("password-form").addEventListener("submit", async event => {
 
 api("/api/me").then(user => { state.user = user; showApp(); })
   .catch(() => showLogin());
+
+api("/api/config").then(config => {
+  if (!config.demoEnabled) return;
+  const accounts = [
+    ["manager", "manager123", "Jordan Lee", "Manager"],
+    ["aryan", "aryan123", "Aryan", "Product Manager"],
+    ["shikha", "shikha123", "Shikha", "Software Engineer"],
+    ["tanvi", "tanvi123", "Tanvi", "UX Designer"]
+  ];
+  const list = byId("demo-account-list");
+  for (const [username, password, name, title] of accounts) {
+    const choice = el("button", "", "account-choice");
+    choice.type = "button";
+    choice.dataset.user = username;
+    choice.dataset.pass = password;
+    choice.append(el("span", name), el("small", `${title} · ${password}`));
+    choice.addEventListener("click", () => {
+      byId("login-username").value = choice.dataset.user;
+      byId("login-password").value = choice.dataset.pass;
+      byId("login-form").requestSubmit();
+    });
+    list.append(choice);
+  }
+}).catch(() => byId("demo-account-list").replaceChildren());

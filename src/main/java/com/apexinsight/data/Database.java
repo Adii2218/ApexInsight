@@ -62,65 +62,27 @@ public final class Database {
     public void initialize() throws SQLException {
         try (Connection connection = connect(); Statement statement = connection.createStatement()) {
             statement.execute("PRAGMA journal_mode = WAL");
-            statement.execute("""
-                    CREATE TABLE IF NOT EXISTS users (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        username TEXT NOT NULL UNIQUE,
-                        full_name TEXT NOT NULL,
-                        role TEXT NOT NULL CHECK (role IN ('MANAGER', 'EMPLOYEE')),
-                        department TEXT NOT NULL DEFAULT '',
-                        job_title TEXT NOT NULL DEFAULT '',
-                        password_salt TEXT NOT NULL,
-                        password_hash TEXT NOT NULL
-                    )
-                    """);
-            statement.execute("""
-                    CREATE TABLE IF NOT EXISTS evaluations (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        employee_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                        manager_id INTEGER NOT NULL REFERENCES users(id),
-                        rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
-                        feedback TEXT NOT NULL,
-                        created_at TEXT NOT NULL
-                    )
-                    """);
-            statement.execute("""
-                    CREATE TABLE IF NOT EXISTS goals (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        employee_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                        title TEXT NOT NULL,
-                        description TEXT NOT NULL,
-                        due_date TEXT NOT NULL,
-                        status TEXT NOT NULL,
-                        progress INTEGER NOT NULL CHECK (progress BETWEEN 0 AND 100)
-                    )
-                    """);
-            statement.execute("CREATE INDEX IF NOT EXISTS idx_evaluations_employee ON evaluations(employee_id, created_at DESC)");
-            statement.execute("CREATE INDEX IF NOT EXISTS idx_goals_employee ON goals(employee_id, due_date)");
         }
-        ensureJobTitleColumn();
-        seedDemoAccounts();
+        try (Connection connection = connect()) {
+            SchemaMigrationRunner.apply(connection);
+        }
+        seedInitialAccounts();
     }
 
-    private void ensureJobTitleColumn() throws SQLException {
-        boolean found = false;
-        try (Connection connection = connect(); Statement statement = connection.createStatement();
-             var columns = statement.executeQuery("PRAGMA table_info(users)")) {
-            while (columns.next()) {
-                if ("job_title".equals(columns.getString("name"))) {
-                    found = true;
-                    break;
-                }
+    private void seedInitialAccounts() throws SQLException {
+        if ("production".equalsIgnoreCase(System.getProperty("apexinsight.environment",
+                System.getenv().getOrDefault("APEXINSIGHT_ENVIRONMENT", "development")))) {
+            String username = System.getProperty("apexinsight.bootstrap.username",
+                    System.getenv("APEXINSIGHT_BOOTSTRAP_USERNAME"));
+            String fullName = System.getProperty("apexinsight.bootstrap.fullName",
+                    System.getenv("APEXINSIGHT_BOOTSTRAP_FULL_NAME"));
+            String password = System.getProperty("apexinsight.bootstrap.password",
+                    System.getenv("APEXINSIGHT_BOOTSTRAP_PASSWORD"));
+            if (username != null && fullName != null && password != null) {
+                ensureBootstrapManager(username, fullName, password);
             }
+            return;
         }
-        if (!found) {
-            try (Connection connection = connect(); Statement statement = connection.createStatement()) {
-                statement.execute("ALTER TABLE users ADD COLUMN job_title TEXT NOT NULL DEFAULT ''");
-            }
-        }
-    }
-
-    private void seedDemoAccounts() throws SQLException {
         write(connection -> {
             ensureDemoUser(connection, "manager", "Jordan Lee", "MANAGER", "", "Manager", "manager123");
             ensureDemoUser(connection, "aryan", "Aryan", "EMPLOYEE", "Product", "Product Manager", "aryan123");
@@ -215,6 +177,25 @@ public final class Database {
                 }
             }
         }
+    }
+
+    private void ensureBootstrapManager(String username, String fullName, String password) throws SQLException {
+        write(connection -> {
+            try (var check = connection.prepareStatement(
+                    "SELECT role FROM users WHERE username = ?")) {
+                check.setString(1, username);
+                try (var result = check.executeQuery()) {
+                    if (result.next()) {
+                        if (!"MANAGER".equals(result.getString("role"))) {
+                            throw new SQLException("The bootstrap username belongs to a non-manager account.");
+                        }
+                        return null;
+                    }
+                }
+            }
+            insertDemoUser(connection, username, fullName, "MANAGER", "", "Manager", password);
+            return null;
+        });
     }
 
     private static void insertDemoUser(Connection connection, String username, String name, String role,

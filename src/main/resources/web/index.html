@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light">
   <title>ApexInsight · People, performance, progress</title>
   <link rel="stylesheet" href="/assets/app.css">
-  <script src="/assets/app.js" defer></script>
+  <script type="module" src="/assets/app.js"></script>
 </head>
 <body>
   <main id="login-screen" class="login-layout" hidden>
@@ -30,10 +30,7 @@
       <p id="login-message" class="notice" role="status" aria-live="polite"></p>
       <div class="demo-accounts">
         <h3>Try a demo account</h3>
-        <button class="account-choice" type="button" data-user="manager" data-pass="manager123"><span>Jordan Lee</span><small>Manager · manager123</small></button>
-        <button class="account-choice" type="button" data-user="aryan" data-pass="aryan123"><span>Aryan</span><small>Product Manager · aryan123</small></button>
-        <button class="account-choice" type="button" data-user="shikha" data-pass="shikha123"><span>Shikha</span><small>Software Engineer · shikha123</small></button>
-        <button class="account-choice" type="button" data-user="tanvi" data-pass="tanvi123"><span>Tanvi</span><small>UX Designer · tanvi123</small></button>
+        <div id="demo-account-list"></div>
       </div>
     </section>
   </main>
