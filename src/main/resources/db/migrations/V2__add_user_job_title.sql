@@ -1,0 +1,1 @@
+ALTER TABLE users ADD COLUMN job_title TEXT NOT NULL DEFAULT '';

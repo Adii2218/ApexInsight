@@ -31,6 +31,8 @@ class WebPortalServerTest {
     private String baseUrl;
     private HttpClient manager;
     private HttpClient aryan;
+    private String managerCsrf;
+    private String aryanCsrf;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -112,8 +114,14 @@ class WebPortalServerTest {
     }
 
     private HttpResponse<String> login(HttpClient client, String username, String password) throws Exception {
-        return send(client, "POST", "/api/login", JSON.writeValueAsString(
+        HttpResponse<String> response = send(client, "POST", "/api/login", JSON.writeValueAsString(
                 java.util.Map.of("username", username, "password", password)), true);
+        if (response.statusCode() == 200) {
+            String csrf = JSON.readTree(response.body()).get("csrfToken").asText();
+            if (client == manager) managerCsrf = csrf;
+            if (client == aryan) aryanCsrf = csrf;
+        }
+        return response;
     }
 
     private int employeeId(JsonNode employees, String username) {
@@ -130,6 +138,13 @@ class WebPortalServerTest {
                 .timeout(Duration.ofSeconds(5))
                 .header("Accept", "application/json,text/html");
         if (includeCsrfHeader) request.header("X-ApexInsight-Request", "1");
+        if (includeCsrfHeader) {
+            if (client == manager && managerCsrf != null) {
+                request.header("X-ApexInsight-CSRF", managerCsrf);
+            } else if (client == aryan && aryanCsrf != null) {
+                request.header("X-ApexInsight-CSRF", aryanCsrf);
+            }
+        }
         if (body != null) request.header("Content-Type", "application/json");
         HttpRequest.BodyPublisher publisher = body == null
                 ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body);

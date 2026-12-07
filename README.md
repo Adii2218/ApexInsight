@@ -29,7 +29,7 @@ Build and test the project without opening the GUI:
 .\mvnw.cmd clean verify
 ```
 
-### Demo sign-ins
+### Demo sign-ins (development only)
 
 | Account | Username | Password | Job title |
 | --- | --- | --- | --- |
@@ -39,6 +39,20 @@ Build and test the project without opening the GUI:
 | Tanvi | `tanvi` | `tanvi123` | UX Designer |
 
 Employees have distinct **job titles and departments**; their access role is Employee. Click an account in the browser sign-in panel to fill in its demo credentials. The manager can add, edit, and remove employees and reset employee passwords from **Team accounts**.
+
+Demo accounts are disabled when `APEXINSIGHT_ENVIRONMENT=production` or
+`-Dapexinsight.environment=production`. In production, provide a secure initial manager through
+environment variables or JVM properties; no known credentials are created:
+
+```powershell
+$env:APEXINSIGHT_ENVIRONMENT="production"
+$env:APEXINSIGHT_BOOTSTRAP_USERNAME="admin"
+$env:APEXINSIGHT_BOOTSTRAP_FULL_NAME="Site Administrator"
+$env:APEXINSIGHT_BOOTSTRAP_PASSWORD="<a-long-random-password>"
+.\mvnw.cmd exec:java
+```
+
+The bootstrap password should be injected by a secrets manager and changed after first sign-in.
 
 On first start, ApexInsight creates demo accounts with salted PBKDF2 password hashes. If you already have the earlier ApexInsight database, the startup migration preserves reviews and goals while mapping the original Alex, Sam, and Taylor demo accounts to Aryan, Shikha, and Tanvi. Their demo sign-ins then use the passwords listed above. Keep a backup of the database before using any migration with important data.
 
@@ -78,7 +92,90 @@ The schema is initialized and migrated at application start:
 
 Employee records own their reviews and goals; deleting an employee cascades to those records after a confirmation. Deleting a review or goal does not affect any other employee's records. Indexed foreign-key references, parameterized SQL statements, and database transactions keep writes consistent.
 
+### Schema migrations
+
+Versioned migrations are stored in `src/main/resources/db/migrations/` and applied once through the
+`schema_migrations` table:
+
+- `V1__initial_schema.sql` creates users, evaluations, goals, and indexes.
+- `V2__add_user_job_title.sql` adds employee job titles to existing databases.
+
+Never commit `data/*.db`, database WAL/SHM files, or database backups. The repository `.gitignore`
+also excludes `*.bak` files under `data/`.
+
+## Production HTTPS and CSRF
+
+The local server is HTTP only when no TLS properties are configured. To serve HTTPS locally or on a
+trusted private host, configure a PKCS12/JKS keystore:
+
+```powershell
+.\mvnw.cmd "-Dapexinsight.tls.keyStore=C:\secrets\apexinsight.p12" `
+  "-Dapexinsight.tls.keyStorePassword=<keystore-password>" exec:java
+```
+
+The equivalent environment variables are `APEXINSIGHT_TLS_KEYSTORE`,
+`APEXINSIGHT_TLS_KEYSTORE_PASSWORD`, and `APEXINSIGHT_TLS_KEY_MANAGER_PASSWORD`.
+When HTTPS is active, Jetty marks session cookies `Secure`, `HttpOnly`, and `SameSite=Strict`.
+State-changing API requests require the `X-ApexInsight-Request` and session-bound
+`X-ApexInsight-CSRF` headers and reject mismatched browser origins.
+
+## Reproducible desktop and web demonstration
+
+1. Start once with `.\run-apexinsight.cmd` or `.\mvnw.cmd exec:java`.
+2. In the browser, open <http://127.0.0.1:8085/>.
+3. Sign in as the same manager account in either the Swing application or browser portal.
+4. Add or update an employee, review, or goal in one interface.
+5. Refresh or open the record in the other interface; both interfaces read the same
+   `data/apexinsight.db` through `ApexInsightService` and the JDBC DAOs.
+
 ## Project design and Java concepts
+
+### Architecture
+
+```mermaid
+flowchart LR
+    Desktop[Java Swing desktop] --> Service[ApexInsightService]
+    Browser[Responsive web portal] --> Servlets[Jakarta Servlets]
+    Servlets --> Service
+    Service --> DAOs[User, Evaluation and Goal DAOs]
+    DAOs --> SQLite[(SQLite database)]
+```
+
+### Database design
+
+```mermaid
+erDiagram
+    USERS ||--o{ EVALUATIONS : employee
+    USERS ||--o{ EVALUATIONS : reviewer
+    USERS ||--o{ GOALS : owns
+    USERS {
+        integer id PK
+        text username UK
+        text full_name
+        text role
+        text department
+        text job_title
+        text password_salt
+        text password_hash
+    }
+    EVALUATIONS {
+        integer id PK
+        integer employee_id FK
+        integer manager_id FK
+        integer rating
+        text feedback
+        text created_at
+    }
+    GOALS {
+        integer id PK
+        integer employee_id FK
+        text title
+        text description
+        text due_date
+        text status
+        integer progress
+    }
+```
 
 | Area | Implementation |
 | --- | --- |
@@ -112,3 +209,6 @@ src/test/java/com/apexinsight/ service, database migration, concurrency, and web
 ```
 
 JUnit 5 and a temporary SQLite file test both role sign-ins, employee privacy, manager authorization, review create/edit/delete, goal creation/editing/progress, manager insight date windows and overdue counts, empty-period behavior, account and password management, invalid input, sample-account migration without lost review history, concurrent database writes, servlet login and sessions, request protection, and the employee/manager JSON API.
+
+Team responsibilities and the repository collaboration process are documented in
+[TEAMWORK.md](TEAMWORK.md).

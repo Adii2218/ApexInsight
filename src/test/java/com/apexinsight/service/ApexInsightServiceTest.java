@@ -52,6 +52,28 @@ class ApexInsightServiceTest {
     }
 
     @Test
+    void productionModeDoesNotSeedKnownDemoAccounts() throws Exception {
+        String previous = System.getProperty("apexinsight.environment");
+        System.setProperty("apexinsight.environment", "production");
+        try {
+            Database production = new Database(temporaryDirectory.resolve("production.db"));
+            production.initialize();
+            try (var connection = production.connect();
+                 var users = connection.createStatement().executeQuery("SELECT COUNT(*) FROM users");
+                 var migrations = connection.createStatement().executeQuery(
+                         "SELECT COUNT(*) FROM schema_migrations")) {
+                users.next();
+                migrations.next();
+                assertEquals(0, users.getInt(1));
+                assertEquals(2, migrations.getInt(1));
+            }
+        } finally {
+            if (previous == null) System.clearProperty("apexinsight.environment");
+            else System.setProperty("apexinsight.environment", previous);
+        }
+    }
+
+    @Test
     void authenticatesEachRoleAndRejectsInvalidPassword() throws Exception {
         assertInstanceOf(Employee.class, service.login("aryan", "aryan123".toCharArray()));
         assertInstanceOf(Employee.class, service.login("shikha", "shikha123".toCharArray()));

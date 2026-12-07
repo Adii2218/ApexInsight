@@ -13,6 +13,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.http.HttpCookie;
+import org.eclipse.jetty.server.HttpConfiguration;
+import org.eclipse.jetty.server.HttpConnectionFactory;
+import org.eclipse.jetty.server.SecureRequestCustomizer;
+import org.eclipse.jetty.server.SslConnectionFactory;
+import org.eclipse.jetty.util.ssl.SslContextFactory;
 import org.eclipse.jetty.servlet.ServletContextHandler;
 import org.eclipse.jetty.servlet.ServletHolder;
 
@@ -37,6 +42,7 @@ public final class WebPortalServer implements AutoCloseable {
     private final Server server;
     private final ServerConnector connector;
     private final int requestedPort;
+    private final boolean secure;
 
     public WebPortalServer(ApexInsightService service) {
         this(service, Integer.getInteger("apexinsight.web.port", 8085));
@@ -45,7 +51,26 @@ public final class WebPortalServer implements AutoCloseable {
     public WebPortalServer(ApexInsightService service, int port) {
         requestedPort = port;
         server = new Server();
-        connector = new ServerConnector(server);
+        String keyStorePath = System.getProperty("apexinsight.tls.keyStore",
+                System.getenv("APEXINSIGHT_TLS_KEYSTORE"));
+        secure = keyStorePath != null && !keyStorePath.isBlank();
+        if (secure) {
+            SslContextFactory.Server sslContext = new SslContextFactory.Server();
+            sslContext.setKeyStorePath(keyStorePath);
+            String keyStorePassword = System.getProperty("apexinsight.tls.keyStorePassword",
+                    System.getenv("APEXINSIGHT_TLS_KEYSTORE_PASSWORD"));
+            if (keyStorePassword != null) sslContext.setKeyStorePassword(keyStorePassword);
+            String keyManagerPassword = System.getProperty("apexinsight.tls.keyManagerPassword",
+                    System.getenv("APEXINSIGHT_TLS_KEY_MANAGER_PASSWORD"));
+            if (keyManagerPassword != null) sslContext.setKeyManagerPassword(keyManagerPassword);
+            HttpConfiguration https = new HttpConfiguration();
+            https.addCustomizer(new SecureRequestCustomizer());
+            connector = new ServerConnector(server,
+                    new SslConnectionFactory(sslContext, "http/1.1"),
+                    new HttpConnectionFactory(https));
+        } else {
+            connector = new ServerConnector(server);
+        }
         connector.setHost("127.0.0.1");
         connector.setPort(port);
         server.addConnector(connector);
@@ -54,6 +79,8 @@ public final class WebPortalServer implements AutoCloseable {
         context.getSessionHandler().setMaxInactiveInterval(30 * 60);
         context.getSessionHandler().setHttpOnly(true);
         context.getSessionHandler().setSameSite(HttpCookie.SameSite.STRICT);
+        context.getSessionHandler().setSecureRequestOnly(secure);
+        context.getSessionHandler().getSessionCookieConfig().setSecure(secure);
         context.addServlet(new ServletHolder(new PortalServlet()), "/");
         context.addServlet(new ServletHolder(new AssetServlet()), "/assets/*");
         context.addServlet(new ServletHolder(new ApiServlet(service)), "/api/*");
@@ -70,7 +97,7 @@ public final class WebPortalServer implements AutoCloseable {
     }
 
     public String getUrl() {
-        return "http://127.0.0.1:" + getPort() + "/";
+        return (secure ? "https://" : "http://") + "127.0.0.1:" + getPort() + "/";
     }
 
     @Override
@@ -128,6 +155,12 @@ public final class WebPortalServer implements AutoCloseable {
         protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
             try {
                 String path = request.getPathInfo();
+                if ("/config".equals(path)) {
+                    sendJson(response, 200, Map.of("demoEnabled",
+                            !"production".equalsIgnoreCase(System.getProperty("apexinsight.environment",
+                                    System.getenv().getOrDefault("APEXINSIGHT_ENVIRONMENT", "development")))));
+                    return;
+                }
                 User user = requireUser(request, response, false);
                 if (user == null) return;
                 if ("/me".equals(path)) {
@@ -304,7 +337,11 @@ public final class WebPortalServer implements AutoCloseable {
                 HttpSession session = request.getSession(true);
                 session.setMaxInactiveInterval(30 * 60);
                 session.setAttribute("apexinsight.user", user);
-                sendJson(response, 200, userJson(user));
+                String csrfToken = java.util.UUID.randomUUID().toString();
+                session.setAttribute("apexinsight.csrf", csrfToken);
+                Map<String, Object> result = new LinkedHashMap<>(userJson(user));
+                result.put("csrfToken", csrfToken);
+                sendJson(response, 200, result);
             } catch (Exception exception) {
                 handleFailure(response, exception);
             } finally {
@@ -331,6 +368,23 @@ public final class WebPortalServer implements AutoCloseable {
             if (!"1".equals(request.getHeader("X-ApexInsight-Request"))) {
                 sendJson(response, 403, error("This request is not allowed."));
                 return false;
+            }
+            String origin = request.getHeader("Origin");
+            if (origin != null) {
+                String expectedOrigin = request.getScheme() + "://" + request.getServerName()
+                        + ":" + request.getServerPort();
+                if (!origin.equals(expectedOrigin)) {
+                    sendJson(response, 403, error("Cross-origin requests are not allowed."));
+                    return false;
+                }
+            }
+            HttpSession session = request.getSession(false);
+            if (session != null) {
+                Object csrf = session.getAttribute("apexinsight.csrf");
+                if (csrf != null && !csrf.toString().equals(request.getHeader("X-ApexInsight-CSRF"))) {
+                    sendJson(response, 403, error("The CSRF token is missing or invalid."));
+                    return false;
+                }
             }
             return true;
         }

@@ -86,12 +86,16 @@ public final class LoginFrame extends JFrame {
         c.gridy = 6;
         c.insets = new Insets(18, 0, 8, 0);
         form.add(signIn, c);
-        JLabel demo = new JLabel("<html><b>Demo accounts</b><br>Manager (Jordan Lee): manager / manager123<br>Aryan: aryan / aryan123<br>Shikha: shikha / shikha123<br>Tanvi: tanvi / tanvi123</html>");
-        demo.setForeground(UiStyle.MUTED);
-        demo.setFont(demo.getFont().deriveFont(12f));
-        c.gridy = 7;
-        c.insets = new Insets(12, 0, 0, 0);
-        form.add(demo, c);
+        boolean production = "production".equalsIgnoreCase(System.getProperty("apexinsight.environment",
+                System.getenv().getOrDefault("APEXINSIGHT_ENVIRONMENT", "development")));
+        if (!production) {
+            JLabel demo = new JLabel("<html><b>Demo accounts</b><br>Manager (Jordan Lee): manager / manager123<br>Aryan: aryan / aryan123<br>Shikha: shikha / shikha123<br>Tanvi: tanvi / tanvi123</html>");
+            demo.setForeground(UiStyle.MUTED);
+            demo.setFont(demo.getFont().deriveFont(12f));
+            c.gridy = 7;
+            c.insets = new Insets(12, 0, 0, 0);
+            form.add(demo, c);
+        }
         password.addActionListener(event -> signIn());
         javax.swing.JButton web = UiStyle.button("Open the web portal", false);
         web.addActionListener(event -> openWebPortal());
